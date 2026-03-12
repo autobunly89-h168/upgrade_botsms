@@ -58,9 +58,54 @@ bot.on("message", async msg=>{
   }
 
   if(userCardData[chatId]?.step==="waiting" && !text.startsWith("/")){
-    userCardData[chatId]={finalId:text};
-    return bot.sendMessage(chatId,`✅ ID Card: ${text} រួចរាល់!`,mainMenu);
+    userCardData[chatId].temp = text;
+    userCardData[chatId].step = "confirm";
+
+    return bot.sendMessage(
+      chatId,
+      `តើអ្នកចង់ប្រើ ID Card: ${text} នេះមែនទេ?`,
+      {
+        reply_markup:{
+          inline_keyboard:[[
+            {text:"✅ បញ្ជាក់ (Confirm)",callback_data:`save_${chatId}`},
+            {text:"❌ បោះបង់",callback_data:"cancel"}
+          ]]
+        }
+      }
+    );
   }
+});
+
+/* Confirm / Cancel */
+bot.on("callback_query", async query=>{
+
+  const fromId = query.from.id;
+
+  if(query.data.startsWith("save_")){
+    if(userCardData[fromId]){
+      userCardData[fromId].finalId = userCardData[fromId].temp;
+      delete userCardData[fromId].step;
+
+      await bot.answerCallbackQuery(query.id,{text:"រក្សាទុកបានជោគជ័យ!"});
+
+      await bot.sendMessage(
+        query.message.chat.id,
+        `✅ ID Card: ${userCardData[fromId].finalId} រួចរាល់!`,
+        mainMenu
+      );
+    }
+  }
+
+  if(query.data==="cancel"){
+    delete userCardData[fromId];
+
+    await bot.sendMessage(
+      query.message.chat.id,
+      "បានបោះបង់ការកំណត់។",
+      mainMenu
+    );
+  }
+
 });
 
 /* Change shift */
