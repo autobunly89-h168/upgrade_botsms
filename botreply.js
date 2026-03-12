@@ -1,193 +1,119 @@
 const express = require("express");
-const app = express();
-
-app.get("/", (req, res) => {
-  res.send("Bot is running");
-});
-
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log("Server running");
-});
-
 const TelegramBot = require("node-telegram-bot-api");
 const axios = require("axios");
+
+const app = express();
+app.get("/", (req, res) => res.send("Bot is running"));
+app.listen(process.env.PORT || 3000);
 
 const TOKEN = process.env.BOT_TOKEN;
 const GOOGLE_WEBHOOK = process.env.GOOGLE_WEBHOOK;
 
-/* ===============================
-   Telegram Bot Polling Stable
-================================ */
-
+/* Telegram Bot */
 const bot = new TelegramBot(TOKEN, {
-  polling: {
-    interval: 300,
-    autoStart: true,
-    params: {
-      timeout: 10
-    }
-  }
+  polling: { interval: 300, autoStart: true, params: { timeout: 10 } }
 });
 
-/* reconnect handler */
-bot.on("polling_error", (error) => {
-  console.log("Polling error:", error.code);
-});
+bot.on("polling_error", e => console.log("Polling:", e.code));
+bot.on("error", e => console.log("Telegram:", e));
 
-/* network error handler */
-bot.on("error", (error) => {
-  console.log("Telegram error:", error);
-});
-
-console.log("Bot is running...");
+console.log("Bot running...");
 
 let userCardData = {};
 
+/* Cambodia Time */
+function getKHTime() {
+  const now = new Date();
+  return {
+    date: now.toLocaleDateString("en-GB",{timeZone:"Asia/Phnom_Penh"}),
+    time: now.toLocaleTimeString("en-GB",{hour12:false,timeZone:"Asia/Phnom_Penh"})
+  };
+}
+
 const mainMenu = {
-  reply_markup: {
-    keyboard: [
-      [{ text: '📝 Add Card ID' }, { text: '🔄 Change Card ID' }],
-      [{ text: '/Change_shift' }]
+  reply_markup:{
+    keyboard:[
+      [{text:"📝 Add Card ID"},{text:"🔄 Change Card ID"}],
+      [{text:"/Change_shift"}]
     ],
-    resize_keyboard: true
+    resize_keyboard:true
   }
 };
 
-bot.onText(/\/start/, (msg) => {
-  bot.sendMessage(msg.chat.id, "សួស្តី! សូមជ្រើសរើសមុខងារខាងក្រោម៖", mainMenu);
+/* Start */
+bot.onText(/\/start/, msg=>{
+  bot.sendMessage(msg.chat.id,"សួស្តី! សូមជ្រើសរើសមុខងារ:",mainMenu);
 });
 
-bot.on("message", async (msg) => {
-  if (msg.photo || !msg.text) return;
+/* Add Card */
+bot.on("message", async msg=>{
+  if(!msg.text || msg.photo) return;
 
   const chatId = msg.from.id;
   const text = msg.text;
 
-  if (text === '📝 Add Card ID' || text === '🔄 Change Card ID') {
-    userCardData[chatId] = { step: 'waiting' };
-    return bot.sendMessage(chatId, "សូមវាយបញ្ចូលលេខ ID Card ថ្មីរបស់អ្នក៖");
+  if(text==="📝 Add Card ID"||text==="🔄 Change Card ID"){
+    userCardData[chatId]={step:"waiting"};
+    return bot.sendMessage(chatId,"សូមវាយលេខ ID Card របស់អ្នក:");
   }
 
-  if (userCardData[chatId] && userCardData[chatId].step === 'waiting' && !text.startsWith('/')) {
-    userCardData[chatId].temp = text;
-    userCardData[chatId].step = 'confirm';
-
-    return bot.sendMessage(chatId, `តើអ្នកចង់ប្រើ ID Card: ${text} នេះមែនទេ?`, {
-      reply_markup: {
-        inline_keyboard: [[
-          { text: "✅ បញ្ជាក់ (Confirm)", callback_data: `save_${chatId}` },
-          { text: "❌ បោះបង់", callback_data: "cancel" }
-        ]]
-      }
-    });
-  }
-});
-
-bot.on("callback_query", async (query) => {
-  const fromId = query.from.id;
-
-  if (query.data.startsWith("save_")) {
-    if (userCardData[fromId]) {
-      userCardData[fromId].finalId = userCardData[fromId].temp;
-      delete userCardData[fromId].step;
-
-      await bot.answerCallbackQuery(query.id, { text: "រក្សាទុកបានជោគជ័យ!" });
-
-      await bot.sendMessage(
-        query.message.chat.id,
-        `✅ ID Card: ${userCardData[fromId].finalId} រួចរាល់!`,
-        mainMenu
-      );
-    }
-  } else if (query.data === "cancel") {
-    delete userCardData[fromId];
-
-    await bot.sendMessage(
-      query.message.chat.id,
-      "បានបោះបង់ការកំណត់។",
-      mainMenu
-    );
+  if(userCardData[chatId]?.step==="waiting" && !text.startsWith("/")){
+    userCardData[chatId]={finalId:text};
+    return bot.sendMessage(chatId,`✅ ID Card: ${text} រួចរាល់!`,mainMenu);
   }
 });
 
 /* Change shift */
+bot.onText(/\/Change_shift/, async msg=>{
 
-bot.onText(/\/Change_shift/, async (msg) => {
   const fromId = msg.from.id;
+  const {date,time} = getKHTime();
 
-  const now = new Date();
-  const date = now.toLocaleDateString("en-GB");
-  const time = now.toLocaleTimeString("en-GB", { hour12: false });
+  const web = msg.from.first_name?.toUpperCase() || "UNKNOWN";
+  const myCardId = userCardData[fromId]?.finalId || "Not Set";
 
-  const web = msg.from.first_name
-    ? msg.from.first_name.toUpperCase()
-    : "UNKNOWN";
+  const text =
+`🌐 Web: ${web}
+🆔 ID: /Change_shift
+🪪 ID Card: ${myCardId}
+📅 Date: ${date}
+⏰ Time: ${time}`;
 
-  const myCardId =
-    (userCardData[fromId] && userCardData[fromId].finalId)
-      ? userCardData[fromId].finalId
-      : "Not Set";
+  await bot.sendMessage(msg.chat.id,text);
 
-  const reportText =
-    `🌐 Web: ${web}\n` +
-    `🆔 ID: /Change_shift\n` +
-    `🪪 ID Card: ${myCardId}\n` +
-    `📅 Date: ${date}\n` +
-    `⏰ Time: ${time}`;
-
-  await bot.sendMessage(msg.chat.id, reportText);
-
-  if (myCardId !== "Not Set") {
-    axios.post(GOOGLE_WEBHOOK, {
-      web,
-      id: "/Change_shift",
-      cardId: myCardId,
-      date,
-      time
-    }).catch(() => console.log("Sheet Error"));
+  if(myCardId!=="Not Set"){
+    axios.post(GOOGLE_WEBHOOK,{
+      web,id:"/Change_shift",cardId:myCardId,date,time
+    }).catch(()=>console.log("Sheet Error"));
   }
+
 });
 
 /* Photo */
-
-bot.on("photo", async (msg) => {
+bot.on("photo", async msg=>{
 
   const fromId = msg.from.id;
+  const {date,time} = getKHTime();
 
-  const now = new Date();
-  const date = now.toLocaleDateString("en-GB");
-  const time = now.toLocaleTimeString("en-GB", { hour12: false });
+  const id = msg.caption?.trim() || "NoID";
+  const web = msg.from.first_name?.toUpperCase() || "UNKNOWN";
+  const myCardId = userCardData[fromId]?.finalId || "Not Set";
 
-  const id = msg.caption ? msg.caption.trim() : "NoID";
+  const text =
+`🌐 Web: ${web}
+🆔 ID: ${id}
+🪪 ID Card: ${myCardId}
+📅 Date: ${date}
+⏰ Time: ${time}`;
 
-  const web = msg.from.first_name
-    ? msg.from.first_name.toUpperCase()
-    : "UNKNOWN";
-
-  const myCardId =
-    (userCardData[fromId] && userCardData[fromId].finalId)
-      ? userCardData[fromId].finalId
-      : "Not Set";
-
-  const reportText =
-    `🌐 Web: ${web}\n` +
-    `🆔 ID: ${id}\n` +
-    `🪪 ID Card: ${myCardId}\n` +
-    `📅 Date: ${date}\n` +
-    `⏰ Time: ${time}`;
-
-  await bot.sendMessage(msg.chat.id, reportText, {
-    reply_to_message_id: msg.message_id
+  await bot.sendMessage(msg.chat.id,text,{
+    reply_to_message_id:msg.message_id
   });
 
-  if (myCardId !== "Not Set") {
-    axios.post(GOOGLE_WEBHOOK, {
-      web,
-      id,
-      cardId: myCardId,
-      date,
-      time
-    }).catch(() => console.log("Sheet Error"));
+  if(myCardId!=="Not Set"){
+    axios.post(GOOGLE_WEBHOOK,{
+      web,id,cardId:myCardId,date,time
+    }).catch(()=>console.log("Sheet Error"));
   }
+
 });
